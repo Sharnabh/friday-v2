@@ -3,6 +3,21 @@ import XCTest
 import FridayCore
 
 final class BotSettingsTests:XCTestCase {
+    @MainActor func testVoiceReplyStaysInStartingChatAfterSwitch() throws {
+        let domain = "test.friday.voice.chat." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: domain))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(domain)
+        defer { prefs.removePersistentDomain(forName: domain); try? FileManager.default.removeItem(at: dir) }
+        let state = AppState(defaults: prefs, appSupport: dir, startServices: false)
+        let key = state.activeBotScope + "transcript." + state.currentSessionId
+        state.selectBot("second")
+        let otherTranscript = state.currentTranscript
+        state.appendVoiceTurn(["input": "Hello", "output": "Hi"], key: key)
+        XCTAssertEqual(state.currentTranscript, otherTranscript)
+        state.selectBot("")
+        XCTAssertEqual(state.currentTranscript, ["You\nHello", "Gemini Live\nHi"])
+    }
+
     @MainActor func testSwitchAndRestart() throws {
         let domain="test.friday."+UUID().uuidString
         let prefs=try XCTUnwrap(UserDefaults(suiteName:domain))

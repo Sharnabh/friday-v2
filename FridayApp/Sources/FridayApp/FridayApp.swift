@@ -43,11 +43,11 @@ struct FridayMainApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(state)
-                .sheet(isPresented:$state.liveWakePresented){
-                    VStack{
+                .safeAreaInset(edge:.bottom,spacing:0){
+                    if state.liveWakePresented {
                         LiveEntryView(account:state.cloudAccount,state:state,autoStart:state.autoStartLive)
-                        Button("Close"){state.liveWakePresented=false}
-                    }.padding().frame(width:460,height:490)
+                            .frame(height:state.cloudAccount.token.isEmpty ? 230 : 50)
+                    }
                 }
                 .task { state.cloudAccount.start(state) }
                 .frame(minWidth: 700, minHeight: 520)

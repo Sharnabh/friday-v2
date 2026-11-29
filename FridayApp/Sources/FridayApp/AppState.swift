@@ -220,8 +220,16 @@ public final class AppState: ObservableObject {
     }
     @Published var liveWakePresented=false
     var autoStartLive=false
+    func appendVoiceTurn(_ data:[String:Any],key:String){
+        var turns=defaults.stringArray(forKey:key) ?? []
+        if let input=data["input"] as? String,!input.isEmpty{turns.append("You\n"+input)}
+        if let output=data["output"] as? String,!output.isEmpty{turns.append("Gemini Live\n"+output)}
+        defaults.set(turns,forKey:key)
+        if key==activeBotScope+"transcript."+currentSessionId{currentTranscript=turns}
+    }
     func presentLive(fromWake:Bool=false){
         guard !liveWakePresented else {return}
+        selectedTab=0
         autoStartLive=fromWake
         liveWakePresented=true
         if VoiceService.shared.isActive {VoiceService.shared.stopCapture();isVoiceActive=false}

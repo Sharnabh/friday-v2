@@ -50,26 +50,23 @@ async function mountGeminiLive(
       captureState(false);
     }
     start.disabled = false;
-    stop.disabled = true;
+    stop.disabled = false;
     mode.disabled = false;
     language.disabled = false;
     status.textContent = message;
   }
-  const visibility = () => {
-    if (document.hidden && run) finish("Session stopped.");
+  root.fridayClose = () => { closed=true; finish("Session ended."); };
+  root.fridayAudioError = msg => finish(msg);
+  start.hidden=true;
+  paste.hidden=true;
+  transcript.hidden=true;
+  stop.disabled=false;
+  stop.textContent="End voice";stop.className="liveEnd";
+  stop.onclick=()=>{
+    if(mode.value.includes("transcribe") && run?.input)useDraft(run.input);
+    root.fridayClose();
+    saves.finally(()=>options.onEnd?.());
   };
-  document.addEventListener("visibilitychange", visibility);
-  const cleanup = () => {
-    closed = true;
-    finish("Session closed.");
-    document.removeEventListener("visibilitychange", visibility);
-  };
-  root.fridayAudioError=msg=>finish(msg);
-  root.fridayClose = cleanup;
-  root.fridayPause = () => {
-    if (run?.ws) finish("Session stopped.");
-  };
-  stop.onclick = () => finish("Session stopped.");
   paste.onclick = () => {
     if (transcript.value.trim()) useDraft(transcript.value.trim());
   };
@@ -86,9 +83,7 @@ async function mountGeminiLive(
     if(!catalog.models.some(row=>row[1]===options.modelID))throw Error("Choose an available voice response model in Settings.");
     mode.value=options.modelID;
     mode.hidden=true;
-    const selected=document.createElement("strong");
-    selected.textContent=mode.selectedOptions[0].textContent;
-    root.insertBefore(selected,mode);
+
     mode.onchange();
   } catch (e) {
     status.textContent = e.message;
@@ -117,8 +112,7 @@ async function mountGeminiLive(
     language.disabled = true;
     status.textContent = "Connecting…";
     try {
-      s.ctx = new AudioContext();
-      await s.ctx.resume();
+      if(!options.playback){s.ctx=new AudioContext();await s.ctx.resume();}
       await captureState(true);
       if(run!==s)return;
       let mic=null;
@@ -131,7 +125,7 @@ async function mountGeminiLive(
         return;
       }
       s.mic = mic;
-      const { token } = await request("liveToken", { model });
+      let { token } = await request("liveToken", { model });
       if (run !== s) return;
       function connect(handle) {
         const ws = new WebSocket(
@@ -238,6 +232,7 @@ async function mountGeminiLive(
             }
             if (msg.setupComplete) {
               clearTimeout(s.timeout);
+              s.retried=false;
               status.textContent = "Listening";
               if(options.initialText && !dictate && !translate && !handle){
                 ws.send(JSON.stringify({clientContent:{turns:[{role:"user",parts:[{text:options.initialText}]}],turnComplete:true}}));
@@ -277,12 +272,13 @@ async function mountGeminiLive(
             }
             const c = msg.serverContent;
             if (!c) return;
-            if (c.interrupted) interrupt(s);
+            if (c.interrupted){interrupt(s);options.playback?.({interrupt:true}).catch(()=>{});}
             for (const part of c.modelTurn?.parts || []) {
               const data = part.inlineData;
               if (!data?.mimeType?.startsWith("audio/pcm")) continue;
-              const raw = atob(data.data),
-                rate = Number(/rate=(\d+)/.exec(data.mimeType)?.[1] || 24000);
+              const rate = Number(/rate=(\d+)/.exec(data.mimeType)?.[1] || 24000);
+              if(options.playback){options.playback({pcm:data.data,rate}).catch(e=>{if(run===s)finish(e.message)});continue}
+              const raw=atob(data.data);
               const buf = s.ctx.createBuffer(1, raw.length >> 1, rate),
                 out = buf.getChannelData(0);
               for (let i = 0; i < out.length; i++) {
@@ -308,6 +304,7 @@ async function mountGeminiLive(
             if (c.turnComplete) {
               completed = transcript.value.trimEnd() + "\n";
               transcript.value = completed;
+              if(dictate && s.input)useDraft(s.input);
               if (!dictate && (s.input || s.output)) {
                 const turn = {
                   id: crypto.randomUUID(),
@@ -330,15 +327,15 @@ async function mountGeminiLive(
         ws.onerror = () => {
           if (run === s) status.textContent = "Connection interrupted.";
         };
-        ws.onclose = (e) => {
+        ws.onclose = async (e) => {
           if (run !== s) return;
-          if ([1006, 1012, 1013].includes(e.code) && s.handle && !s.retried) {
+          if ([1000,1001,1006,1012,1013].includes(e.code) && !s.retried) {
             s.retried = true;
             s.capture?.disconnect();
             if (s.capture) s.capture.onaudioprocess = null;
             interrupt(s);
             status.textContent = "Reconnecting…";
-            connect(s.handle);
+            try { ({token}=await request("liveToken",{model}));if(run===s)connect(s.handle); } catch(e){if(run===s)finish(e.message)}
             return;
           }
           finish("Session ended (" + e.code + "). Start again to reconnect.");

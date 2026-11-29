@@ -248,7 +248,7 @@ final class CloudAccount: ObservableObject {
         } catch {state.statusMessage=error.localizedDescription}
     }
 
-    private func download(_ state:AppState) async throws {
+    func download(_ state:AppState) async throws {
         let data = try await post("workspace",["action":"syncRead","revision":revision])
         guard let chats=data["chats"] as? [[String:Any]], !state.isBusy else {return}
         let defaults=UserDefaults.standard
@@ -346,10 +346,9 @@ struct LiveEntryView: View {
     let state:AppState
     let autoStart:Bool
     var body:some View {
-        if account.token.isEmpty {CloudAccountView(account:account,state:state)}
-        else {GeminiLiveView(account:account,autoStart:autoStart,modelID:state.voiceModelID){ text in
+        if account.token.isEmpty {VStack {CloudAccountView(account:account,state:state);Button("Cancel"){state.liveWakePresented=false}}}
+        else {GeminiLiveView(account:account,state:state,autoStart:autoStart,modelID:state.voiceModelID){ text in
             state.inputMessage += (state.inputMessage.isEmpty ? "" : "\n") + text
-            state.liveWakePresented=false
         }}
     }
 }
