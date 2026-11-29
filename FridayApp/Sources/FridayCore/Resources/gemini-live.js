@@ -159,10 +159,16 @@ async function mountGeminiLive(
                 generationConfig,
                 ...(!dictate && !translate
                   ? {
+                      systemInstruction: {parts: [{text: "When the user requests code or another written deliverable, call write_to_chat with the complete requested content before describing it aloud. Include runnable code in fenced Markdown blocks, preserving indentation. Give a brief spoken summary after the tool succeeds."}]},
                       sessionResumption: handle ? { handle } : {},
                       tools: [
                         {
                           functionDeclarations: [
+                            {
+                              name: "write_to_chat",
+                              description: "Display and save a complete written answer in the current conversation.",
+                              parameters: {type: "OBJECT", properties: {markdown: {type: "STRING", description: "Full user-facing answer, including any code."}}, required: ["markdown"]},
+                            },
                             {
                               name: "list_open_tasks",
                               description:
@@ -194,6 +200,27 @@ async function mountGeminiLive(
               s.handle = msg.sessionResumptionUpdate.newHandle;
             if (msg.toolCall) {
               for (const call of msg.toolCall.functionCalls || []) {
+                if (call.name === "write_to_chat") {
+                  const markdown = call.args?.markdown;
+                  const respond = response => {
+                    if (ws.readyState === 1)
+                      ws.send(JSON.stringify({toolResponse: {functionResponses: [{id: call.id, name: call.name, response}]}}));
+                  };
+                  if (typeof markdown !== "string" || !markdown.trim() || markdown.length + s.input.length > 100000) {
+                    respond({error: "Provide a nonempty answer under the chat size limit. Split long answers into smaller sections."});
+                    continue;
+                  }
+                  const turn = {id: crypto.randomUUID(), input: s.input, output: markdown};
+                  s.input = "";
+                  saves = saves.then(() => request("liveTurn", turn)).then(
+                    () => respond({saved: true}),
+                    error => {
+                      status.textContent = "Written reply could not be saved: " + error.message;
+                      respond({error: "The chat did not save this answer. Retry the written reply."});
+                    },
+                  );
+                  continue;
+                }
                 if (call.name !== "list_open_tasks") continue;
                 request("liveTasks", {})
                   .then(({ tasks }) => {
