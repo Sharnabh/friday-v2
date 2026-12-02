@@ -9,16 +9,30 @@ final class ProjectReviewTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
         defer { try? FileManager.default.removeItem(at:root) }
-        let (pieces, files) = try ProjectFiles.plan(question:"Initialize a Python project here. Create main.py that prints hello and README.md with run instructions.", history:[],root:root,provider:"",model:"")
+        let (pieces, files) = try ProjectFiles.plan(question:"Initialize a Python project here. Create main.py that prints hello and README.md with run instructions, and a .gitignore for Python.", history:[],root:root,provider:"",model:"")
         XCTAssertTrue(files.isEmpty)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:root.path), [])
         for piece in pieces where piece.kind == "edit" {
             _ = try ProjectFiles.apply(CodeReviewItem(root:root,piece:piece,baseline:nil))
         }
         XCTAssertTrue(FileManager.default.fileExists(atPath:root.appendingPathComponent("README.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath:root.appendingPathComponent(".gitignore").path))
         let result = try ProjectFiles.runCommand("/usr/bin/python3 main.py",in:root)
         XCTAssertTrue(result.hasPrefix("Exit 0"))
         XCTAssertTrue(result.lowercased().contains("hello"))
+    }
+
+    func testScaffoldPaths() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        for path in ["./.gitignore", "./.github/workflows/ci.yml", "./src//main.py"] {
+            let item = CodeReviewItem(root:root,piece:CodingPiece(kind:"edit",path:path,before:"",after:"content",command:nil,url:nil),baseline:nil)
+            _ = try ProjectFiles.apply(item)
+            XCTAssertEqual(try ProjectFiles.contents(ProjectFiles.target(path,in:root)), "content")
+        }
+        for path in [".", "/outside", "../outside", ".git/config", "folder/"] {
+            XCTAssertThrowsError(try ProjectFiles.target(path,in:root))
+        }
     }
 
     func testCommandReturnsOutputAndExitStatus() throws {

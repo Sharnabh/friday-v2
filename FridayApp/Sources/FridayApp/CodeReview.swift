@@ -5,7 +5,7 @@ import FridayCore
 
 struct CodingPiece: Codable, Sendable {
     let kind: String
-    let path: String?
+    var path: String?
     let before: String?
     let after: String?
     let command: String?
@@ -26,11 +26,18 @@ enum ProjectFiles {
         text.map { SHA256.hash(data:Data($0.utf8)).map { String(format:"%02x",$0) }.joined() }
     }
 
-    static func target(_ path: String, in root: URL) throws -> URL {
-        let components = path.components(separatedBy: "/")
-        guard components.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && $0 != ".." }) else {
-            throw FridayError.message("Choose a visible file inside the project.")
+    static func relativePath(_ path: String) throws -> String {
+        let components = path.split(separator: "/").filter { $0 != "." }
+        guard !path.hasPrefix("/"), !path.hasSuffix("/"), path.split(separator:"/").last != ".",
+              !components.isEmpty, !path.utf8.contains(0),
+              components.allSatisfy({ $0 != ".." && $0.lowercased() != ".git" }) else {
+            throw FridayError.message("Invalid project file path: " + (path.isEmpty ? "(empty)" : path))
         }
+        return components.joined(separator: "/")
+    }
+
+    static func target(_ path: String, in root: URL) throws -> URL {
+        let components = try relativePath(path).components(separatedBy: "/")
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         var url = base
         for component in components {
@@ -94,9 +101,13 @@ enum ProjectFiles {
 
     static func plan(question: String, history: [String], root: URL, provider: String, model: String) throws -> ([CodingPiece], [String:String]) {
         let fm = FileManager.default
-        let iterator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        let iterator = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey], options: [.skipsPackageDescendants])
         var paths = [String]()
         while paths.count < 2500, let url = iterator?.nextObject() as? URL {
+            if url.lastPathComponent.hasPrefix(".") && ![".gitignore",".gitattributes",".editorconfig",".github",".vscode",".env.example",".prettierrc",".dockerignore"].contains(url.lastPathComponent) {
+                iterator?.skipDescendants()
+                continue
+            }
             if ["node_modules","build","dist","vendor","target"].contains(url.lastPathComponent) { iterator?.skipDescendants(); continue }
             let values = try? url.resourceValues(forKeys: [.isRegularFileKey,.isSymbolicLinkKey])
             if values?.isRegularFile == true && values?.isSymbolicLink != true {
@@ -120,15 +131,17 @@ enum ProjectFiles {
         let selected = paths.isEmpty ? [] : try infer("codingFiles", ["paths":paths], as: [String].self)
         var files = [String:String]()
         var remaining = 95_000
-        for path in selected.prefix(12) where paths.contains(path) {
+        for selectedPath in selected.prefix(12) {
+            guard let path = try? relativePath(selectedPath), paths.contains(path) else { continue }
             if let content = try? contents(target(path,in:root)), content.utf8.count <= remaining {
                 files[path] = content
                 remaining -= content.utf8.count
             }
         }
-        let pieces = try infer("codingChanges", ["files":files,"project":root.lastPathComponent,"emptyProject":paths.isEmpty], as: [CodingPiece].self)
-        for piece in pieces where piece.kind == "edit" {
-            let path = piece.path ?? ""
+        var pieces = try infer("codingChanges", ["files":files,"project":root.lastPathComponent,"emptyProject":paths.isEmpty], as: [CodingPiece].self)
+        for index in pieces.indices where pieces[index].kind == "edit" {
+            let path = try relativePath(pieces[index].path ?? "")
+            pieces[index].path = path
             guard try contents(target(path,in:root)) == files[path] else { throw FridayError.message("File changed or was outside the reviewed context. Request a fresh diff.") }
         }
         return (pieces, files)
