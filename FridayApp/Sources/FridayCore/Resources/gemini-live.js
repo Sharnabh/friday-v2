@@ -166,6 +166,7 @@ async function mountGeminiLive(
                           functionDeclarations: [
                             {
                               name: "write_to_chat",
+                              ...(model.includes("extended-thinking") ? {behavior: "NON_BLOCKING"} : {}),
                               description: "Display and save a complete written answer in the current conversation.",
                               parameters: {type: "OBJECT", properties: {markdown: {type: "STRING", description: "Full user-facing answer, including any code."}}, required: ["markdown"]},
                             },
