@@ -636,12 +636,18 @@ struct ChatView: View {
                                     isStreamingTurn: state.isBusy && index == lastIndex
                                 )
                                 .id(index)
+                                ForEach((state.codeReviews[state.codingKey] ?? []).filter { $0.turnIndex == index }) { item in
+                                    CodeReviewCard(item:item) { state.decide(item,accept:$0) }.id(item.id)
+                                }
                             }
                         }
                         .frame(maxWidth: 780)
                         .padding(.horizontal, 24)
                         .padding(.vertical, 24)
                         .frame(maxWidth: .infinity)
+                    }
+                    .onChange(of: state.codeReviews[state.codingKey]?.count) { _, _ in
+                        if let id = state.codeReviews[state.codingKey]?.first(where: {$0.outcome == nil})?.id { proxy.scrollTo(id,anchor:.top) }
                     }
                     .onChange(of: state.currentTranscript.count) { _, _ in
                         if let last = state.currentTranscript.indices.last {
@@ -765,6 +771,20 @@ struct ChatView: View {
             }
 
             HStack(alignment: .bottom, spacing: 10) {
+                if !state.currentSessionId.hasPrefix("cloud-account-") {
+                    Menu {
+                        Button("Choose coding project…") {
+                            let panel = NSOpenPanel()
+                            panel.canChooseDirectories = true
+                            panel.canChooseFiles = false
+                            if panel.runModal() == .OK, let url = panel.url { state.codingFolders[state.codingKey] = url }
+                        }
+                        if state.codingFolders[state.codingKey] != nil {
+                            Button("Return to regular chat") { state.codingFolders.removeValue(forKey:state.codingKey) }
+                        }
+                    } label: { Label(state.codingFolders[state.codingKey]?.lastPathComponent ?? "Project", systemImage:"folder") }
+                    .fixedSize()
+                }
                 // Attachment Button
                 Button {
                     withAnimation { showSettingsBar.toggle() }

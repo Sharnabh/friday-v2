@@ -51,6 +51,12 @@ private final class StreamChunkBuffer: @unchecked Sendable {
 
 @MainActor
 public final class AppState: ObservableObject {
+    @Published var codeReviews: [String:[CodeReviewItem]] = [:] {
+        didSet { if let data = try? JSONEncoder().encode(codeReviews) { defaults.set(data,forKey:"coding.reviews") } }
+    }
+    @Published var codingFolders: [String:URL] = [:] {
+        didSet { defaults.set(codingFolders.mapValues(\.path),forKey:"coding.folders") }
+    }
     @Published public var inputMessage: String = ""
     @Published public var showScreenPermissionHelp = false
     @Published public var statusMessage: String = "Ready"
@@ -245,6 +251,8 @@ public final class AppState: ObservableObject {
                 appSupport:URL = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0],
                 startServices:Bool = true) {
         self.defaults=defaults
+        if let data = defaults.data(forKey:"coding.reviews"), let saved = try? JSONDecoder().decode([String:[CodeReviewItem]].self,from:data) { codeReviews = saved }
+        codingFolders = (defaults.dictionary(forKey:"coding.folders") as? [String:String] ?? [:]).mapValues { URL(fileURLWithPath:$0) }
         voiceModelID=defaults.string(forKey:"voice.modelID") ?? (defaults.bool(forKey:"voice.useGeminiLive") ? "gemini-3.8-live" : "")
         self.servicesEnabled = startServices
         let dbUrl = appSupport.appendingPathComponent("Friday/Memory.sqlite")
@@ -993,6 +1001,7 @@ public final class AppState: ObservableObject {
         let text = inputMessage.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isBusy else { return }
 
+        if let root = codingFolders[codingKey] { requestCoding(text, root:root); return }
         if currentSessionId.hasPrefix("cloud-account-") {
             guard !cloudAccount.token.isEmpty else {statusMessage="Sign in under Settings → Account";return}
             isBusy=true
