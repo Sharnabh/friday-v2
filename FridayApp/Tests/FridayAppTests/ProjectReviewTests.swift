@@ -2,6 +2,25 @@ import XCTest
 @testable import FridayApp
 
 final class ProjectReviewTests: XCTestCase {
+    func testLiveEmptyProjectScaffold() throws {
+        guard ProcessInfo.processInfo.environment["FRIDAY_TEST_LIVE_PROJECT"] == "1" else {
+            throw XCTSkip("Requires a configured coding model")
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let (pieces, files) = try ProjectFiles.plan(question:"Initialize a Python project here. Create main.py that prints hello and README.md with run instructions.", history:[],root:root,provider:"",model:"")
+        XCTAssertTrue(files.isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:root.path), [])
+        for piece in pieces where piece.kind == "edit" {
+            _ = try ProjectFiles.apply(CodeReviewItem(root:root,piece:piece,baseline:nil))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath:root.appendingPathComponent("README.md").path))
+        let result = try ProjectFiles.runCommand("/usr/bin/python3 main.py",in:root)
+        XCTAssertTrue(result.hasPrefix("Exit 0"))
+        XCTAssertTrue(result.lowercased().contains("hello"))
+    }
+
     func testCommandReturnsOutputAndExitStatus() throws {
         let root = FileManager.default.temporaryDirectory
         let result = try ProjectFiles.runCommand("echo compiler-message >&2; exit 3",in:root)

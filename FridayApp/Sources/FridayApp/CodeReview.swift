@@ -108,12 +108,16 @@ enum ProjectFiles {
             request["operation"] = operation
             request["question"] = question
             request["history"] = history
-            let raw = try ScreenInferenceRouter.infer(request, provider: provider, model: model)
+            let raw: String
+            do { raw = try ScreenInferenceRouter.infer(request, provider: provider, model: model) }
+            catch {
+                throw FridayError.message("The coding model could not return a usable project plan. Check the model connection or retry with a smaller first step. No changes were applied.")
+            }
             let lines = raw.components(separatedBy: "\n")
             let json = raw.hasPrefix("```") && lines.last == "```" ? lines.dropFirst().dropLast().joined(separator: "\n") : raw
             return try JSONDecoder().decode(type, from: Data(json.utf8))
         }
-        let selected = try infer("codingFiles", ["paths":paths], as: [String].self)
+        let selected = paths.isEmpty ? [] : try infer("codingFiles", ["paths":paths], as: [String].self)
         var files = [String:String]()
         var remaining = 95_000
         for path in selected.prefix(12) where paths.contains(path) {
@@ -122,7 +126,7 @@ enum ProjectFiles {
                 remaining -= content.utf8.count
             }
         }
-        let pieces = try infer("codingChanges", ["files":files,"project":root.lastPathComponent], as: [CodingPiece].self)
+        let pieces = try infer("codingChanges", ["files":files,"project":root.lastPathComponent,"emptyProject":paths.isEmpty], as: [CodingPiece].self)
         for piece in pieces where piece.kind == "edit" {
             let path = piece.path ?? ""
             guard try contents(target(path,in:root)) == files[path] else { throw FridayError.message("File changed or was outside the reviewed context. Request a fresh diff.") }
